@@ -71,7 +71,8 @@ In the procedures below, "fail" means script execution MUST fail and terminate i
 # Let <code>flag</code> be the first byte of <code>pubkey</code>, and <code>pubkey_data</code> be the remainder.
 # If <code>flag</code> is reserved (i.e. not a defined scheme flag), push <code>0x01</code> and continue.
 # Parse <code>signature</code> as <code>signature_data || hash_type</code> as specified in the "Signature Message" section; fail if <code>hash_type</code> is invalid.
-# Verify <code>signature_data</code> against <code>pubkey_data</code> and the transaction data using the signature verification algorithm defined for <code>flag</code>.
+# Compute <code>message</code> as specified in the "Signature Message" section; fail if BIP 341 forbids it (<code>SIGHASH_SINGLE</code> without a corresponding output).
+# Verify <code>signature_data</code> against <code>pubkey_data</code> and <code>message</code> using the signature verification algorithm defined for <code>flag</code>.
 #* Let <code>ok</code> be the boolean verification result.
 #* Let <code>sigops_cost</code> be the sigops cost returned by the verify algorithm.
 # Decrement the sigops budget by <code>sigops_cost</code> and fail if this budget falls below zero.
@@ -93,7 +94,8 @@ In the procedures below, "fail" means script execution MUST fail and terminate i
 # Let <code>flag</code> be the first byte of <code>pubkey</code>, and <code>pubkey_data</code> be the remainder.
 # If <code>flag</code> is reserved (i.e. not a defined scheme flag), push a CScriptNum with value <code>n + 1</code> and continue.
 # Parse <code>signature</code> as <code>signature_data || hash_type</code> as specified in the "Signature Message" section; fail if <code>hash_type</code> is invalid.
-# Verify <code>signature_data</code> against <code>pubkey_data</code> and the transaction data using the signature verification algorithm defined for <code>flag</code>.
+# Compute <code>message</code> as specified in the "Signature Message" section; fail if BIP 341 forbids it (<code>SIGHASH_SINGLE</code> without a corresponding output).
+# Verify <code>signature_data</code> against <code>pubkey_data</code> and <code>message</code> using the signature verification algorithm defined for <code>flag</code>.
 #* Let <code>ok</code> be the boolean verification result.
 #* Let <code>sigops_cost</code> be the sigops cost returned by the verify algorithm.
 # Decrement the sigops budget by <code>sigops_cost</code> and fail if this budget falls below zero.
@@ -153,8 +155,8 @@ Future BIPs defining new scheme flags MUST AT MINIMUM specify:
 
 * '''Description''' - Name and description of the signature scheme and links to the reference documents and scheme specification.
 * '''Flag byte''' - The constant value assigned to the scheme's flag byte.
-* '''Verification procedure''' - Complete algorithm for verification of <code>signature_data</code>. Must return success only for valid ''(signature_data, pubkey, message)'' tuples.
-** The verification algorithm must return a positive integer sigops cost to charge against the sigops budget for signature operations (see "Resource Limits"). The sigops cost may be computed based on the actual <code>signature_data</code> and pubkey being checked. The sigops cost returned for invalid <code>signature_data</code> must also be greater than zero. Sigops costs must be <b>a pure function of the <code>signature_data</code>, pubkey, and message</b>.
+* '''Verification procedure''' - Complete algorithm for verification of <code>signature_data</code>. Its inputs are <code>signature_data</code>, <code>pubkey_data</code> and <code>message</code>, as provided by the signature opcodes; it does not parse <code>hash_type</code> or compute <code>message</code> itself. Must return success only for valid ''(signature_data, pubkey_data, message)'' tuples.
+** The verification algorithm must return a positive integer sigops cost to charge against the sigops budget for signature operations (see "Resource Limits"). The sigops cost may be computed based on the actual <code>signature_data</code> and pubkey being checked. The sigops cost returned for invalid <code>signature_data</code> must also be greater than zero. Sigops costs must be <b>a pure function of <code>signature_data</code>, <code>pubkey_data</code>, and <code>message</code></b>.
 * '''Activation Parameters''' - Specifying an activation mechanism and parameters which determine at which block height the flag byte is enforced.
 
 Each signature scheme flag is considered "defined" once deployed by its activation mechanism.
