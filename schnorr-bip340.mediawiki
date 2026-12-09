@@ -25,17 +25,28 @@ As specified in BIP 340.
 
 ==Verification Procedure==
 
-The input is ''signature_data'', ''pubkey_data'' and ''message'', as provided by [0xc2 BIP]. Before invoking this procedure, [0xc2 BIP] has already split the signature into ''signature_data'' and ''hash_type'', has rejected invalid ''hash_type'' values (including SIGHASH_DEFAULT), and has computed ''message'' with ''key_version'' = 0x02.
+The input is a context, ''signature_data'', ''pubkey_data'' and ''message'', as provided by [0xc2 BIP]. In the ''transaction'' context, [0xc2 BIP] has already split the signature into ''signature_data'' and ''hash_type'', has rejected invalid ''hash_type'' values (including SIGHASH_DEFAULT), and has computed ''message'' with ''key_version'' = 0x02. In the ''stack'' context of <code>OP_CHECKSIGFROMSTACK</code> ([[csfs-0xc2.mediawiki|CSFS BIP]]), ''signature_data'' is the whole signature taken from the stack and ''message'' is the message taken from the stack, of any length.
+
+The procedure is:
 
 # If ''pubkey_data'' is not 32 bytes, return false.
 # If ''signature_data'' is not 64 bytes, return false.
-# Apply BIP 340 ''Verify'' to ''pubkey_data'', ''message'' and ''signature_data''. Return the result.
+# In the ''transaction'' context, let ''m'' = ''message''. In the ''stack'' context, let ''m'' = ''hash<sub>CHECKSIGMUX/stack</sub>(message)'', where ''hash<sub>name</sub>'' is the tagged hash of BIP 340.
+# Apply BIP 340 ''Verify'' to ''pubkey_data'', ''m'' and ''signature_data''. Return the result.
 
-A signature for this scheme is therefore always 65 bytes: a 64-byte BIP 340 signature followed by the ''hash_type'' byte. The 64-byte form, which BIP 342 accepts as SIGHASH_DEFAULT, is invalid.
+A signature for this scheme is therefore always 65 bytes in the ''transaction'' context: a 64-byte BIP 340 signature followed by the ''hash_type'' byte. The 64-byte form, which BIP 342 accepts as SIGHASH_DEFAULT, is invalid. In the ''stack'' context a signature is always 64 bytes, as in BIP 348.
+
+===Domain Separation===
+
+'''In the ''stack'' context, the BIP 340 message is the tagged hash ''hash<sub>CHECKSIGMUX/stack</sub>(message)'', not the stack message itself. This is a deliberate difference from BIP 348, which verifies BIP 340 over the raw message.''' It separates the two contexts, as the [[csfs-0xc2.mediawiki|CSFS BIP]] requires: in the ''transaction'' context the BIP 340 message is a ''TapSighash'' tagged hash, so a ''signature_data'' valid under one key in both contexts would need either equal tagged hashes for the two messages or two different BIP 340 messages with the same challenge modulo the group order. Both are computationally infeasible under the collision resistance of SHA-256, also for the owner of the key, who could otherwise produce such a signature deliberately. A signature over a stack message is therefore never a transaction signature, and a transaction signature is never a signature over a stack message.
+
+To sign a stack message, a signer computes ''hash<sub>CHECKSIGMUX/stack</sub>(message)'' and signs it with BIP 340 ''Sign''; any BIP 340 implementation that signs 32-byte messages can be used. Plain BIP 340 signatures over the message itself, including signatures that are valid under BIP 348 and signatures made by other protocols, are not valid in the ''stack'' context.
 
 ==Sigops Cost==
 
-Flat 50 units per verification — identical to leaf version 0xc0, since verification is unchanged from BIP 340/342. This is the baseline against which future scheme BIPs scale their costs. The same static cost is returned regardless of whether verification succeeds or fails early.
+In the ''transaction'' context: flat 50 units per verification — identical to leaf version 0xc0, since verification is unchanged from BIP 340/342. This is the baseline against which future scheme BIPs scale their costs. The same static cost is returned regardless of whether verification succeeds or fails early.
+
+In the ''stack'' context: 50 units if ''message'' is at most 520 bytes, otherwise 50 + ceil((len(''message'') - 520) / 128) units, regardless of whether verification succeeds or fails early. Only non-empty signatures are charged (see [[csfs-0xc2.mediawiki|CSFS BIP]]). Verification hashes the whole message once, for the tagged hash, and then verifies a BIP 340 signature over 32 bytes. Up to 520 bytes, the largest message possible in leaf version 0xc0, this costs the same 50 units as BIP 348. Leaf version 0xc2 allows larger messages, which take longer to hash. In a measurement with libsecp256k1 (revision 813a75e, default build, gcc 14.2 -O2, one core of an AMD EPYC (Rome) CPU), computing the tagged hash and verifying the signature took about 44 µs for a 32-byte message, 46 µs at 520 bytes, 48 µs at 1000 bytes, 53 µs at 2000 bytes, 65 µs at 4000 bytes and 71 µs at 6000 bytes (median of three rounds of 20000 verifications per length, after a warm-up round). A 6000-byte message thus takes about 1.6 times as long as a 32-byte one, while it is charged 93 units, 1.86 times as much. On the measured configuration, the extra units keep the verification time per charged unit for messages longer than 520 bytes at or below that of a 520-byte message, which costs 50 units as in BIP 348. This is an empirical justification with some margin, not a hardware-independent bound.
 
 ==Activation Parameters==
 
@@ -47,7 +58,7 @@ As documented in BIP 340.
 
 ==Test Vectors==
 
-BIP 340 ''Verify'' test vectors apply unchanged to step 3. Integration-level vectors (flag parsing, key/signature size checks, ''key_version'' 0x02): [TBD] pending parent BIP finalization.
+BIP 340 ''Verify'' test vectors apply unchanged to step 4. Test vectors for the ''stack'' context are part of the [[csfs-0xc2.mediawiki|CSFS BIP]]. Integration-level vectors (flag parsing, key/signature size checks, ''key_version'' 0x02): [TBD] pending parent BIP finalization.
 
 ==Copyright==
 
