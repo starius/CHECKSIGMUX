@@ -1,0 +1,177 @@
+<pre>
+  BIP: ?
+  Layer: Consensus (soft fork)
+  Title: OP_CHECKSIGFROMSTACK in leaf version 0xc2
+  Authors: Boris Nagaev <bnagaev@gmail.com>
+  Status: Draft
+  Type: Specification
+  Assigned: ?
+  License: BSD-3-Clause
+  Version: 0.0.1
+  Requires: 340, 341, 342, [0xc2 BIP]
+</pre>
+
+==Introduction==
+
+===Abstract===
+
+This BIP defines <code>OP_CHECKSIGFROMSTACK</code> (CSFS) in leaf version 0xc2 ([[leaf-version-0xc2.mediawiki|0xc2 BIP]]), the CHECKSIG Multiplexer. It follows BIP 348, which defines the same opcode in leaf version 0xc0, as closely as possible. The opcode verifies a signature over a message taken from the stack. As with the signature opcodes of leaf version 0xc2, the public key starts with a scheme flag byte that selects the signature scheme, so CSFS works with every scheme defined for leaf version 0xc2, and keys with reserved flags provide an upgrade path.
+
+'''This BIP deliberately differs from BIP 348 in one design choice: signatures checked by <code>OP_CHECKSIGFROMSTACK</code> are domain separated from transaction signatures, for every signature scheme.''' No signature is valid both for <code>OP_CHECKSIGFROMSTACK</code> and for <code>OP_CHECKSIG</code>. For flag 0x02 (BIP 340 Schnorr) the signed message is therefore a tagged hash of the stack message, and a plain BIP 340 signature that is valid under BIP 348 is not valid under this BIP for the same message.
+
+===Motivation===
+
+BIP 348 lets scripts verify signatures over arbitrary messages, which enables delegation, oracles and, together with other opcodes, protocols such as Lightning Symmetry. BIP 348 only applies to leaf version 0xc0 and to BIP 340 keys. Leaf version 0xc2 lets scripts use other signature schemes, including post-quantum ones, through the scheme flag byte of the public key. Without this BIP, scripts that use those schemes could not verify signatures over stack messages.
+
+This BIP adds no new cryptography and no transaction introspection. It does not change leaf version 0xc0 or BIP 348.
+
+==Specification==
+
+===Opcode===
+
+In leaf version 0xc2, <code>OP_SUCCESS204</code> (0xcc) is redefined as <code>OP_CHECKSIGFROMSTACK</code>. This is the same opcode value as in BIP 348.
+
+As for any <code>OP_SUCCESSx</code> opcode that a soft fork redefines, once this BIP is active the opcode 0xcc no longer makes a leaf version 0xc2 script succeed during decoding; it is executed like other opcodes, and only in executed branches. Other <code>OP_SUCCESSx</code> opcodes keep their meaning, and the byte 0xcc inside pushed data is not an opcode. Leaf version 0xc0 is not affected: activating this BIP does not activate BIP 348, and activating BIP 348 does not activate this BIP.
+
+===Execution===
+
+In the procedure below, "fail" and "continue" have the same meaning as in the 0xc2 BIP.
+
+# Pop three elements: <code>pubkey</code> (top element), <code>message</code> (second-to-top element) and <code>signature</code> (third-to-top element).
+#* If fewer than three elements are on the stack, fail.
+# If <code>pubkey</code> size is zero, fail.
+# If <code>signature</code> is empty, push the empty vector and continue.
+# Let <code>flag</code> be the first byte of <code>pubkey</code>, and <code>pubkey_data</code> be the remainder.
+# If <code>flag</code> is reserved (i.e. not a defined scheme flag), push <code>0x01</code> and continue.
+# Verify <code>signature</code> against <code>pubkey_data</code> and <code>message</code> in the ''stack'' context, using the signature verification algorithm defined for <code>flag</code>.
+#* Let <code>ok</code> be the boolean verification result.
+#* Let <code>sigops_cost</code> be the sigops cost returned by the verify algorithm.
+# Decrement the sigops budget by <code>sigops_cost</code> and fail if this budget falls below zero.
+# If not <code>ok</code>, fail.
+# Push <code>0x01</code>.
+
+The signature has no ''hash_type'' byte, and the opcode passes the message to the verification algorithm as is. How the scheme signs it, including the domain separation below, is specified by the scheme BIP. There is no limit on the size of <code>message</code> other than the stack element size limit of leaf version 0xc2.
+
+The sigops budget is the same per-input budget as that of <code>OP_CHECKSIG</code>, <code>OP_CHECKSIGVERIFY</code> and <code>OP_CHECKSIGADD</code> in leaf version 0xc2, and it is debited in the same way: after verification, by the cost returned by the scheme, and only for non-empty signatures with defined scheme flags. If the 0xc2 BIP changes how or when the budget is debited, this BIP follows it.
+
+For the purposes of any rule of leaf version 0xc2 that applies to signature opcodes, <code>OP_CHECKSIGFROMSTACK</code> is a signature opcode.
+
+===Domain Separation===
+
+'''Signatures in the ''stack'' context MUST be domain separated from signatures in the ''transaction'' context, for every defined scheme. This is a deliberate difference from BIP 348.'''
+
+For every defined scheme, it MUST be infeasible, even for the owner of a key, to produce a <code>signature_data</code> that is valid under that key both in the ''stack'' context, for some message, and in the ''transaction'' context, for some signature message. A signature over a stack message is therefore never a transaction signature, and a transaction signature is never a signature over a stack message, whatever messages are signed.
+
+Each scheme BIP specifies how its scheme meets this requirement, using the scheme's own mechanism: a tagged hash of the message for BIP 340 (flag 0x02), or a context string for schemes that have one, such as ML-DSA, SLH-DSA or SHRINCS. The reasons for this choice and its costs are given in "Design Considerations".
+
+===Requirements for Signature Scheme BIPs===
+
+This BIP defines the ''stack'' context of the verification procedure of the 0xc2 BIP. When this BIP activates, every defined scheme flag MUST have a specified procedure for the ''stack'' context, and every scheme BIP activated later MUST specify one. For the ''stack'' context a scheme BIP MUST specify:
+
+* '''Verification procedure''' - How a signature, taken from the stack without a ''hash_type'' byte, is verified against <code>pubkey_data</code> and <code>message</code>, which may have any length allowed for stack elements.
+* '''Domain separation''' - How the ''stack'' context is separated from the ''transaction'' context, meeting the requirement of "Domain Separation" above. A scheme whose two contexts are not separated cannot be used in the ''stack'' context.
+* '''Sigops cost''' - As required by the 0xc2 BIP. The cost may depend on the length of <code>message</code>, and should, if verification time grows with it.
+* '''Behavior in the ''transaction'' context''' - Unchanged. Adding the ''stack'' context to an existing scheme must not change what that scheme accepts in the ''transaction'' context.
+
+===Defined Scheme Flags===
+
+{| class="wikitable"
+|-
+! Flag !! Signature Scheme !! ''stack'' context
+|-
+| 0x02 || BIP 340 Schnorr || [[schnorr-bip340.mediawiki|Flag 0x02 BIP]]: BIP 340 over ''hash<sub>CHECKSIGMUX/stack</sub>(message)''
+|}
+
+===Differences from BIP 348===
+
+{| class="wikitable"
+|-
+! !! BIP 348 (leaf version 0xc0) !! This BIP (leaf version 0xc2)
+|-
+| '''Domain separation from transaction signatures''' || '''none:''' BIP 340 over the raw message, so a signature over a 32-byte message equal to a transaction's signature message is also a transaction signature || '''required for every scheme:''' no signature is valid in both; flag 0x02 verifies BIP 340 over ''hash<sub>CHECKSIGMUX/stack</sub>(message)''
+|-
+| Opcode || 0xcc || 0xcc
+|-
+| Stack order and pops || pubkey, message, signature || same
+|-
+| Empty public key || fail || same
+|-
+| Empty signature || push the empty vector || same
+|-
+| Message || any size up to 520 bytes, signed as is || any size up to the 0xc2 element size limit, passed to the scheme as is; flag 0x02 signs its tagged hash
+|-
+| Key type dispatch || by key size: 32 bytes is BIP 340; other non-empty sizes are unknown key types || by the flag byte: defined flags select a scheme; reserved flags are unknown key types
+|-
+| Unknown key type, non-empty signature || succeeds || succeeds
+|-
+| Non-empty signature of the wrong size for a known key type || fails (BIP 340 needs 64 bytes) || fails (as specified by the scheme; 64 bytes for flag 0x02)
+|-
+| Wrong-size key for a defined scheme, non-empty signature || n/a (key size selects the type) || fails (as specified by the scheme; 32 bytes for flag 0x02)
+|-
+| Sigops cost of a non-empty signature || 50, also for unknown key types || from the scheme (flag 0x02: 50, plus 1 per 128 bytes of message beyond 520); none for reserved flags
+|-
+| Budget check || before verification (BIP 342) || after verification, as for the other signature opcodes of leaf version 0xc2
+|-
+| Verify and add variants || none || none
+|}
+
+==Design Considerations==
+
+# '''Following BIP 348.''' Except for domain separation (next item), this BIP keeps the choices of BIP 348 wherever leaf version 0xc2 allows: the opcode value, the order of the stack elements, the behavior for empty public keys and signatures, a message of any length passed to signature verification without a ''hash_type'', and the lack of verify and add variants. Scripts and signatures do not carry over from leaf version 0xc0 unchanged: keys gain the flag byte, transaction signatures need the encoding of the 0xc2 BIP, and signatures over stack messages must be made over ''hash<sub>CHECKSIGMUX/stack</sub>(message)'' for flag 0x02.
+# '''Domain separation, a deliberate difference from BIP 348.''' BIP 348 verifies BIP 340 over the raw message, so its stack signatures and transaction signatures are not separated. A BIP 340 signature over a 32-byte message that equals the signature message of a transaction is a valid transaction signature, and the reverse. A key that signs 32-byte messages chosen by others can thus be tricked into signing a spend of its coins, and BIP 348 leaves it to applications to prevent this. This BIP separates the two contexts instead, for every scheme:
+#* A signature over a stack message can never be used as a transaction signature, whatever the message is and whoever chooses it, so applications do not need to keep keys that sign stack messages apart from keys that control coins for this reason.
+#* <code>OP_CHECKSIGFROMSTACK</code> has the same safety properties whatever the scheme flag. The 0xc2 BIP already separates signature schemes from each other with ''key_version'', and schemes with a context string separate contexts naturally; a single rule for all schemes avoids a special case for flag 0x02.
+#* No signature can be checked by both <code>OP_CHECKSIG</code> and <code>OP_CHECKSIGFROMSTACK</code>, also if opcodes such as <code>OP_CAT</code> are added later (see "Transaction Introspection").
+#: '''Costs.''' <code>OP_CHECKSIGFROMSTACK</code> in leaf version 0xc2 cannot verify plain BIP 340 signatures made for other purposes, such as attestations of existing DLC oracles or Nostr events, which are BIP 340 signatures over a hash of their content. Such signers would have to sign ''hash<sub>CHECKSIGMUX/stack</sub>(message)'' as well. A signature that is valid under BIP 348 for a message is not valid under this BIP for the same message. The uses that motivate <code>OP_CHECKSIGFROMSTACK</code> do not suffer from this choice: in delegation, in oracles that sign for scripts, and in Lightning Symmetry together with <code>OP_CHECKTEMPLATEVERIFY</code>, signatures are made to be checked by a script, and the signer can sign the tagged hash with any BIP 340 implementation that signs 32-byte messages.
+# '''Scheme flag in the public key.''' As in the 0xc2 BIP, the scheme is part of the public key that the script commits to, so a spender cannot choose the verification algorithm.
+# '''No ''hash_type'' byte.''' The message comes from the stack, not from the transaction, so there is nothing for a ''hash_type'' to select.
+# '''Reserved flags are free.''' BIP 348 charges 50 units for unknown key types. This BIP follows the 0xc2 BIP instead, which charges nothing for reserved flags. A future BIP that defines a flag can only add cost, so this remains a soft fork.
+# '''No limit on message size.''' BIP 348 messages are limited to 520 bytes by leaf version 0xc0. This BIP adds no limit of its own. A limit applied before the reserved-flag check would make nodes reject large messages for flags that are still reserved, so a future scheme could not use larger messages by soft fork. Each scheme accounts for message size in its sigops cost instead.
+# '''Failure on invalid signatures.''' As in BIP 348 and the 0xc2 BIP, a non-empty invalid signature for a defined scheme makes the script fail; it never pushes false. A script could negate a pushed false, and then defining a reserved flag would no longer be a soft fork.
+# '''Add semantics.''' As in BIP 348, threshold checks can be built with <code>OP_TOALTSTACK OP_CHECKSIGFROMSTACK OP_FROMALTSTACK OP_ADD</code>. Keys of different schemes can be mixed in the same threshold.
+
+==Security Considerations==
+
+===Separation from Transaction Signatures===
+
+Because every scheme separates the ''stack'' context from the ''transaction'' context, a signature over a stack message is never a valid transaction signature in leaf version 0xc2, whatever message is signed and whoever chose it. Under BIP 348 this does not hold: a BIP 340 signature over a 32-byte message that equals the signature message of a transaction is a valid transaction signature. This BIP does not inherit that risk. For flag 0x02 the separation also covers BIP 342 and BIP 341 key path signatures with the same key, which are BIP 340 signatures over a ''TapSighash'' tagged hash.
+
+===Scope of Stack Signatures===
+
+As in BIP 348, a signature over a stack message commits only to the message and the key. It does not commit to the transaction, to the output being spent, or to the script that checks it. Separating the ''stack'' context from the ''transaction'' context does not change this. A signature can be reused in any script that accepts the same key and message, and different applications that use the same key for stack messages are not separated from each other by this BIP. Applications MUST bind the intended scope of an authorization, such as a particular output, script, expiry or sequence number, into the signed message or into the other spending conditions of the script.
+
+===Transaction Introspection===
+
+<code>OP_CHECKSIGFROMSTACK</code> only verifies signatures over data on the stack and reads no transaction data. A known way to bring the signature message of a transaction onto the stack is to check the same signature with both <code>OP_CHECKSIG</code> and <code>OP_CHECKSIGFROMSTACK</code>, the latter over a message assembled on the stack, which needs opcodes such as <code>OP_CAT</code>. In leaf version 0xc2 this construction does not work for any scheme, because the domain separation required by this BIP means that no signature is valid for both opcodes. This holds even if opcodes such as <code>OP_CAT</code> are added to leaf version 0xc2 later. Other constructions that do not involve <code>OP_CHECKSIGFROMSTACK</code> are outside the scope of this BIP.
+
+===Stateful Signature Schemes===
+
+Signing stack messages uses a stateful scheme's key in the same way as signing transactions. Each signing operation, whether its signature is used on-chain or off-chain and in whichever context, consumes state of the same key, and reusing state is unsafe even across contexts. Verifying or reusing an existing signature consumes no state. Signers MUST keep a single state per key for all uses.
+
+==Backward Compatibility==
+
+This BIP only changes the meaning of <code>OP_SUCCESS204</code> in leaf version 0xc2. Before activation, scripts containing it succeed unconditionally. After activation, upgraded nodes enforce the rules above, which only restrict what is valid, so the deployment is a soft fork. Leaf version 0xc0 and BIP 348 are unaffected.
+
+==Deployment==
+
+TBD. This BIP may be deployed together with the 0xc2 BIP or after it.
+
+==Reference Implementation==
+
+[[reference/checksigmux.py|reference/checksigmux.py]] is a test-only Python implementation of a script path spend with a leaf version 0xc2 script, including this BIP's opcode. It covers script decoding with the <code>OP_SUCCESSx</code> rule, the limits on the initial stack, pushes and stack size, the signature opcodes with scheme flag dispatch, reserved flags and the sigops budget, the signature messages of BIP 341 and BIP 342, and the other opcodes the test vectors use. It does not check the Taproot commitment. It is slow, not constant time, and not meant for use with real keys. It uses a copy of the BIP 340 reference code ([[reference/bip340.py|reference/bip340.py]]).
+
+[[reference/test_reference.py|reference/test_reference.py]] checks the implementation against the BIP 340 test vectors and the BIP 341 key path signature messages, and checks all test vectors below against the implementation.
+
+==Test Vectors==
+
+[[test-vectors/csfs.json|test-vectors/csfs.json]] lists single executions of <code>OP_CHECKSIGFROMSTACK</code>: the stack and the remaining sigops budget before the opcode, and either failure or the stack and budget after it. It covers the empty and reserved cases, flag 0x02 with valid and invalid signatures, plain BIP 340 signatures over the raw message (valid under BIP 348, invalid here), wrong key and signature sizes, the cost of long messages, and budget exhaustion. The vectors are generated by [[test-vectors/csfs_vectors.py|test-vectors/csfs_vectors.py]] using the BIP 340 reference code, and the flag 0x02 results were also checked against libsecp256k1.
+
+[[test-vectors/csfs-scripts.json|test-vectors/csfs-scripts.json]] lists script path spends of one input with a leaf version 0xc2 script: the transaction, the spent outputs, the witness, whether <code>OP_CHECKSIGFROMSTACK</code> is active, and the result. It covers 0xcc before and after activation, the opcode in unexecuted branches and in pushed data, scripts with other <code>OP_SUCCESSx</code> opcodes or with a malformed push after 0xcc, the initial stack element size limit, transaction signatures (every ''hash_type'', SIGHASH_SINGLE without a corresponding output, <code>OP_CODESEPARATOR</code>, the annex), signatures moved between <code>OP_CHECKSIGFROMSTACK</code> and <code>OP_CHECKSIG</code>, which fail because of domain separation, <code>OP_CHECKSIGFROMSTACK</code> together with <code>OP_CHECKSIG</code> and <code>OP_CHECKSIGADD</code>, and the sigops budget they share. The vectors are generated by [[test-vectors/csfs_script_vectors.py|test-vectors/csfs_script_vectors.py]] using the reference implementation; each failing vector is checked to fail for the reason its comment gives.
+
+==Acknowledgments==
+
+This BIP builds on BIP 348 by Brandon Black and Jeremy Rubin and on the 0xc2 BIP.
+
+==Copyright==
+
+This BIP is licensed under the BSD-3-Clause License.

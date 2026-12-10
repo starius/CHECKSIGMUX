@@ -72,7 +72,7 @@ In the procedures below, "fail" means script execution MUST fail and terminate i
 # If <code>flag</code> is reserved (i.e. not a defined scheme flag), push <code>0x01</code> and continue.
 # Parse <code>signature</code> as <code>signature_data || hash_type</code> as specified in the "Signature Message" section; fail if <code>hash_type</code> is invalid.
 # Compute <code>message</code> as specified in the "Signature Message" section; fail if BIP 341 forbids it (<code>SIGHASH_SINGLE</code> without a corresponding output).
-# Verify <code>signature_data</code> against <code>pubkey_data</code> and <code>message</code> using the signature verification algorithm defined for <code>flag</code>.
+# Verify <code>signature_data</code> against <code>pubkey_data</code> and <code>message</code> in the ''transaction'' context, using the signature verification algorithm defined for <code>flag</code>.
 #* Let <code>ok</code> be the boolean verification result.
 #* Let <code>sigops_cost</code> be the sigops cost returned by the verify algorithm.
 # Decrement the sigops budget by <code>sigops_cost</code> and fail if this budget falls below zero.
@@ -95,7 +95,7 @@ In the procedures below, "fail" means script execution MUST fail and terminate i
 # If <code>flag</code> is reserved (i.e. not a defined scheme flag), push a CScriptNum with value <code>n + 1</code> and continue.
 # Parse <code>signature</code> as <code>signature_data || hash_type</code> as specified in the "Signature Message" section; fail if <code>hash_type</code> is invalid.
 # Compute <code>message</code> as specified in the "Signature Message" section; fail if BIP 341 forbids it (<code>SIGHASH_SINGLE</code> without a corresponding output).
-# Verify <code>signature_data</code> against <code>pubkey_data</code> and <code>message</code> using the signature verification algorithm defined for <code>flag</code>.
+# Verify <code>signature_data</code> against <code>pubkey_data</code> and <code>message</code> in the ''transaction'' context, using the signature verification algorithm defined for <code>flag</code>.
 #* Let <code>ok</code> be the boolean verification result.
 #* Let <code>sigops_cost</code> be the sigops cost returned by the verify algorithm.
 # Decrement the sigops budget by <code>sigops_cost</code> and fail if this budget falls below zero.
@@ -127,9 +127,11 @@ The below table may be updated as new signature scheme flags are defined.
 
 ===Signature Message===
 
+This section applies to signatures verified in the ''transaction'' context, i.e. by <code>OP_CHECKSIG</code>, <code>OP_CHECKSIGVERIFY</code> and <code>OP_CHECKSIGADD</code> with a public key whose flag is defined. Signatures verified in other contexts, such as the ''stack'' context of <code>OP_CHECKSIGFROMSTACK</code>, are not encoded or signed as described here.
+
 As in leaf version 0xc0, a common signature message and tapscript message extension are computed as specified in BIP 341<ref>https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki#common-signature-message</ref> and BIP 342<ref>https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki#user-content-Common_Signature_Message_Extension</ref>.
 
-A non-empty CHECKSIGMUX signature MUST be encoded as:
+A non-empty signature in the ''transaction'' context MUST be encoded as:
 
 <pre>
 signature_data || hash_type
@@ -147,7 +149,7 @@ The tagged hash uses the tag <code>TapSighash</code>, the sighash epoch is <code
 
 Within leaf version 0xc2, the ''key_version'' field of the Tapscript message extension is set to the scheme flag byte of the public key being verified against.
 
-Additional domain separation between leaf versions 0xc0 and 0xc2 is not required: The leaf version is committed to by the tapleaf hash, both in the output Merkle commitment and in the ''tapleaf_hash'' field of the common signature message extension. Signatures produced for a 0xc2 leaf therefore cannot be replayed against a 0xc0 leaf of the same script tree, or vice versa, and both leaf versions may safely coexist in the same script tree.
+Additional domain separation between leaf versions 0xc0 and 0xc2 is not required: The leaf version is committed to by the tapleaf hash, both in the output Merkle commitment and in the ''tapleaf_hash'' field of the common signature message extension. Transaction signatures produced for a 0xc2 leaf therefore cannot be replayed against a 0xc0 leaf of the same script tree, or vice versa, and both leaf versions may safely coexist in the same script tree.
 
 ===Digital Signature Scheme BIP Requirements===
 
@@ -155,8 +157,9 @@ Future BIPs defining new scheme flags MUST AT MINIMUM specify:
 
 * '''Description''' - Name and description of the signature scheme and links to the reference documents and scheme specification.
 * '''Flag byte''' - The constant value assigned to the scheme's flag byte.
-* '''Verification procedure''' - Complete algorithm for verification of <code>signature_data</code>. Its inputs are <code>signature_data</code>, <code>pubkey_data</code> and <code>message</code>, as provided by the signature opcodes; it does not parse <code>hash_type</code> or compute <code>message</code> itself. Must return success only for valid ''(signature_data, pubkey_data, message)'' tuples.
-** The verification algorithm must return a positive integer sigops cost to charge against the sigops budget for signature operations (see "Resource Limits"). The sigops cost may be computed based on the actual <code>signature_data</code> and pubkey being checked. The sigops cost returned for invalid <code>signature_data</code> must also be greater than zero. Sigops costs must be <b>a pure function of <code>signature_data</code>, <code>pubkey_data</code>, and <code>message</code></b>.
+* '''Verification procedure''' - Complete algorithm for verification of <code>signature_data</code>. Its inputs are a ''context'', <code>signature_data</code>, <code>pubkey_data</code> and <code>message</code>, as provided by the signature opcodes; it does not parse <code>hash_type</code> or compute <code>message</code> itself. Must return success only for valid ''(context, signature_data, pubkey_data, message)'' tuples.
+** The ''transaction'' context is used by <code>OP_CHECKSIG</code>, <code>OP_CHECKSIGVERIFY</code> and <code>OP_CHECKSIGADD</code>, with <code>message</code> computed as specified in the "Signature Message" section. Other BIPs may define further contexts for other signature opcodes, together with what scheme BIPs must specify for them; the ''stack'' context of <code>OP_CHECKSIGFROMSTACK</code> ([[csfs-0xc2.mediawiki|CSFS BIP]]) is one. A scheme BIP activated after such a context MUST specify the verification procedure for it as well. '''A scheme's contexts MUST be domain separated:''' a signature that is valid in one context must not be valid in any other, whatever the messages, so that a signature made for one purpose cannot be used for another.
+** The verification algorithm must return a positive integer sigops cost to charge against the sigops budget for signature operations (see "Resource Limits"). The sigops cost may be computed based on the actual <code>signature_data</code> and pubkey being checked. The sigops cost returned for invalid <code>signature_data</code> must also be greater than zero. Sigops costs must be <b>a pure function of the context, <code>signature_data</code>, <code>pubkey_data</code>, and <code>message</code></b>.
 * '''Activation Parameters''' - Specifying an activation mechanism and parameters which determine at which block height the flag byte is enforced.
 
 Each signature scheme flag is considered "defined" once deployed by its activation mechanism.
@@ -198,7 +201,7 @@ An alternative approach would be to redefine separate <code>OP_SUCCESSx</code> o
 
 * New signature schemes may be added over time. With scheme flags, adding a new scheme requires only defining a new scheme flag's algorithms and properties. With separate opcodes, each scheme needs its own set of sigop opcodes (<code>OP_CHECKSIG</code>, <code>OP_CHECKSIGVERIFY</code>, <code>OP_CHECKSIGADD</code>), and these do not interoperate naturally in multi-signature constructions.
 
-* Future opcodes involving signature verification, such as <code>OP_CHECKSIGFROMSTACK</code> (BIP 348), can adopt the same flag system, providing consistency across the scripting system. This approach makes inter-BIP compatibility easier to engineer. If this BIP is deployed first, BIP 348 could be updated to support leaf version 0xc2 by following the scheme flag system defined here. Conversely, if BIP 348 is deployed first, this BIP could be updated to also redefine <code>OP_CHECKSIGFROMSTACK</code> in leaf version 0xc2.
+* Future opcodes involving signature verification, such as <code>OP_CHECKSIGFROMSTACK</code> (BIP 348), can adopt the same flag system, providing consistency across the scripting system. This approach makes inter-BIP compatibility easier to engineer. The [[csfs-0xc2.mediawiki|CSFS BIP]] does this for <code>OP_CHECKSIGFROMSTACK</code> in leaf version 0xc2, independently of whether BIP 348 is deployed in leaf version 0xc0.
 
 ===Why is the Scheme Flag Part of the Public Key?===
 
